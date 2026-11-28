@@ -273,6 +273,25 @@ pip install pip-tools
 pip-compile --generate-hashes --no-strip-extras --output-file=requirements.txt requirements.in
 ```
 
+## Updating actions
+
+Each action is pinned to a full commit SHA. A pin alone doesn't prove who
+wrote the commit: GitHub lets a fork's commits be reached through the
+original repository, so a pinned SHA can point at code the action's owner
+never published. The lockfile, `.github/workflows/actions.lock`, closes that
+gap. It records the commit of every action and of the actions they use, and
+GitHub refuses a commit that isn't on a branch or tag of the action's own
+repository.
+
+To create or refresh it, run **Actions → Make actions lockfile → Run
+workflow**, download the `actions-lock` artifact, and commit its
+`actions.lock` together with any workflow files it changed, through a pull
+request. The tool may also rewrite each `uses:` line to its release tag;
+the lockfile then holds the commit. The **Tests** workflow checks the
+lockfile against the workflows on every change. A lockfile that doesn't match
+makes GitHub refuse to start the workflow, and the refusal doesn't show in a
+pull request's checks, so let that check pass before merging.
+
 ## Public repository
 
 Checks every 10 minutes are about 4,300 runs a month, each with three jobs
