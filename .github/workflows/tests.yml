@@ -16,11 +16,11 @@ jobs:
     steps:
       # No secrets and no browser: the tests use made-up keywords, a fake
       # Playwright (tests/fakepw) and throwaway keys made with openssl.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.13"
 
@@ -29,8 +29,9 @@ jobs:
 
       # A lockfile that doesn't match the workflows makes GitHub refuse to
       # start them, and that refusal doesn't show in a pull request's checks.
+      # It always runs, so deleting the lockfile fails it too instead of
+      # quietly falling back to movable version tags.
       - name: Actions lockfile matches the workflows
-        if: hashFiles('.github/workflows/actions.lock') != ''
         run: |
           gh extension install github/gh-actions-lock --pin v0.5.1
           gh actions-lock --verify
