@@ -1,0 +1,53 @@
+name: Merge security fixes
+# Merges a Dependabot security fix on its own, without waiting for a "merge", but only when ALL of these hold:
+# - Dependabot opened it for a security alert, in the "security-fixes" group (.github/dependabot.yml), which only
+#   takes small fixes on the same version line (1.2.3 -> 1.2.4). Bigger jumps arrive as their own PR and wait.
+# - It is not a GitHub Actions update (those run with this repository's secrets, so they always wait).
+# - The "Tests" workflow passed on exactly the commit being merged.
+# - Every commit on the PR is Dependabot's, and it changes no file under .github/.
+# Anything else is left open for a person, and nothing here ever checks out or runs the PR's code.
+# This repository has nothing to deploy, so the merge is all it does.
+on:
+  workflow_run:
+    workflows: ["Tests"]
+    types: [completed]
+permissions: {}
+concurrency:
+  group: security-fix-merge
+  cancel-in-progress: false
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/') &&
+      !startsWith(github.event.workflow_run.head_branch, 'dependabot/github_actions/') &&
+      contains(github.event.workflow_run.head_branch, '/security-fixes-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Check the PR and merge it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/pulls?state=open&base=main&head=$OWNER:$BRANCH" > prs.json
+          [ "$(jq length prs.json)" = 1 ] || { echo "::notice::No single open PR for this branch; nothing merged."; exit 0; }
+          number=$(jq -r '.[0].number' prs.json)
+          [ "$(jq -r '.[0].user.login' prs.json)" = 'dependabot[bot]' ] || { echo "::notice::#$number is not Dependabot's; left open."; exit 0; }
+          [ "$(jq -r '.[0].head.sha' prs.json)" = "$SHA" ] || { echo "::notice::#$number changed after the tests ran; left open."; exit 0; }
+          authors=$(gh api "repos/$REPO/pulls/$number/commits" --jq '[.[].author.login // "unknown"] | unique | join(",")')
+          [ "$authors" = 'dependabot[bot]' ] || { echo "::notice::#$number has commits from $authors; left open."; exit 0; }
+          gh api --paginate "repos/$REPO/pulls/$number/files" --jq '.[].filename' > files.txt
+          if grep -q '^\.github/' files.txt; then echo "::notice::#$number changes .github/; left open."; exit 0; fi
+          gh api -X PUT "repos/$REPO/pulls/$number/merge" -f sha="$SHA" -f merge_method=merge
+          echo "Merged security fix #$number."

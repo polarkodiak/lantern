@@ -1,7 +1,9 @@
 # Offers updates for the GitHub Actions and the Python packages (requirements.in / requirements.txt):
-# at most one grouped pull request each a month. Nothing merges on its own.
-# A new release must be at least 7 days old before it is offered, so a hijacked release is usually caught
-# and pulled before it can reach Lantern. Action updates also update .github/workflows/actions.lock.
+# at most one grouped pull request each a month. Routine updates never merge on their own.
+# Security fixes come as soon as an alert is raised (no 7-day wait). Small ones (same version line) are grouped
+# as "security-fixes" and merged on their own once tests pass: see .github/workflows/security-fixes.yml.
+# For routine updates, a new release must be at least 7 days old before it is offered, so a hijacked
+# release is usually caught and pulled before it can reach Lantern. Action updates also update .github/workflows/actions.lock.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -13,4 +15,6 @@ updates:
     directory: /
     schedule: {interval: monthly}
     cooldown: {default-days: 7}
-    groups: {python: {patterns: ["*"]}}
+    groups:
+      python: {patterns: ["*"]}
+      security-fixes: {applies-to: security-updates, patterns: ["*"], update-types: [patch]}
