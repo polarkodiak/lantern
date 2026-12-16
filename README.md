@@ -67,8 +67,9 @@ the alert on that channel on the next run, and on every run it keeps
 happening. A channel added to the settings later, or pointed at a new
 topic, server or user key, is alerted on its first run if a keyword is
 listed then. A page that doesn't load properly is tried three times, after
-pauses of 5 and 30 seconds, so a network or DNS blip of about a minute
-doesn't fail the check; a longer one does.
+pauses of 5 and 30 seconds, each time in a newly started Chrome so that a
+browser crash can't spoil the retries. A network or DNS blip of about a
+minute therefore doesn't fail the check; a longer one does.
 Notification requests never follow redirects, their replies are size-capped
 and must confirm the message, and every address must be `https://`.
 
@@ -131,7 +132,8 @@ The public run shows none of it; its log still says only which step failed.
 | Line | Meaning |
 |---|---|
 | `run:951` | GitHub's run number, to find the run |
-| `fetch:attempt_1:net_error:ERR_CONNECTION_RESET;attempt_2:timeout` | The page couldn't be loaded; each attempt's reason. `net_error:ERR_…` is Chromium's name for a network error, `timeout` a page that didn't finish loading, `page_navigated` a page that reloaded or moved while being read, `browser_closed` a browser that went away, `browser_error` any other browser error, `error:Name` any other kind of error, and `page_error:…` or `config_error:…` the same fixed message the public log shows |
+| `fetch:attempt_1:net_error:ERR_CONNECTION_RESET;attempt_2:timeout` | The page couldn't be loaded; each attempt's reason. `net_error:ERR_…` is Chromium's name for a network error, `timeout` a page that didn't finish loading, `page_navigated` a page that reloaded or moved while being read, `browser_closed` a browser that went away, `browser_error` any other browser error, `error:Name` any other kind of error, and `page_error:…` or `config_error:…` the same fixed message the public log shows, with one exception below |
+| `fetch:attempt_1:page_error:section_missing_empty_body`, or `…_nonempty_body` | An attempt's reason when the page loaded but the section's heading never appeared. Empty means the page showed no text at all, which points to a blank or blocked page; non-empty means it showed something else, which points to a changed layout, a check page or a page too slow to render. The public log says only `section start text never appeared`, and no page text is recorded |
 | `fetch:install_failed`, `fetch:load_failed`, `fetch:job_failed`, `fetch:debug_logging_on`, `fetch:cancelled` | The fetch job failed outside the script, or was cancelled |
 | `state:restore_failed`, `state:debug_logging_on`, `state:cancelled` | The state job failed or was cancelled |
 | `check:…` | The check step failed, with the same kinds of reason |
