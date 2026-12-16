@@ -727,6 +727,33 @@ class PageTests(unittest.TestCase):
         self.assertEqual(sleep.call_count, 2)  # a pause before each retry, none after the last attempt
         self.assertEqual(monitor.FETCH_ATTEMPT_FAILURES, ["net_error:ERR_FAILED"] * 3)
 
+    def test_closed_browser_is_restarted_on_the_next_attempt(self):
+        # A newly opened tab in a dead browser isn't a retry. The second
+        # attempt must launch a new browser process, with sandbox still on.
+        m = Monitor()
+        m.fetch(PAGE_MATCH, fake={"FAKE_BROWSER_CLOSE_FIRST": "1"})
+        self.assertEqual(fake_playwright._loads["launches"], 2)
+        self.assertEqual(monitor.FETCH_ATTEMPT_FAILURES, ["browser_closed"])
+        sent, _ = m.check()
+        self.assertEqual(len(sent), 1)
+
+    def test_each_failed_attempt_uses_a_fresh_browser(self):
+        m = Monitor()
+        with self.assertRaises(RuntimeError):
+            m.fetch(PAGE_MATCH, goto_fails=3)
+        self.assertEqual(fake_playwright._loads["launches"], 3)
+
+    def test_missing_heading_is_categorized_without_page_content(self):
+        m = Monitor()
+        for body, expected in [("", "page_error:section_missing_empty_body"),
+                               ("Unexpected content including private-text-123",
+                                "page_error:section_missing_nonempty_body")]:
+            with self.assertRaises(monitor.PageError) as caught:
+                m.fetch(body)
+            self.assertEqual(str(caught.exception), "section start text never appeared")
+            self.assertEqual(monitor.FETCH_ATTEMPT_FAILURES, [expected] * 3)
+            self.assertNotIn("private-text-123", "".join(monitor.FETCH_ATTEMPT_FAILURES))
+
     def test_section_must_stop_changing(self):
         with self.assertRaises(monitor.PageError) as ctx:
             Monitor().fetch(PAGE_MATCH, changing=True)
