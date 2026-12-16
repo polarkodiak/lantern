@@ -271,10 +271,12 @@ def fetch_page_section(url, start, end, item="", empty=""):
         # starts a NEW browser process: a crashed Chrome cannot be recovered
         # by opening another tab in that same process.
         for attempt in range(1, FETCH_ATTEMPTS + 1):
-            browser = None
+            # A launch failure (e.g. Chrome missing from the runner) is a
+            # configuration error, not a transient page failure: fail fast.
+            # A browser that dies *after* launch can be retried safely.
+            browser = p.chromium.launch(channel="chrome", chromium_sandbox=True)
             page = None
             try:
-                browser = p.chromium.launch(channel="chrome", chromium_sandbox=True)
                 page = browser.new_page()
                 return load_page(page, url, start, end, item, empty)
             except Exception as exc:
