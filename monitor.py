@@ -92,6 +92,13 @@ class ConfigError(Exception):
 class PageError(Exception):
     """The page did not render the way the monitor expects."""
 
+    def __init__(self, message, diagnostic=None):
+        super().__init__(message)
+        # Only hard-coded categories, never rendered text or URLs. The
+        # public error message stays the same; this is for the private
+        # heartbeat's failure report.
+        self.diagnostic = diagnostic
+
 
 class AlertError(Exception):
     """A configured notification channel did not accept the alert."""
@@ -173,9 +180,15 @@ def wait_for_section(page, marker):
     # as the keywords. Don't treat a half-rendered page as "no matches": that
     # would overwrite the state and re-send an old alert on the next run.
     deadline = time.monotonic() + SECTION_TIMEOUT
-    while marker not in normalize(page.inner_text("body")):
+    while True:
+        visible = normalize(page.inner_text("body"))
+        if marker in visible:
+            return
         if time.monotonic() >= deadline:
-            raise PageError("section start text never appeared")
+            # Distinguish an empty document from a page that rendered other
+            # content. Neither the text nor the marker is ever logged.
+            category = "section_missing_empty_body" if not visible else "section_missing_nonempty_body"
+            raise PageError("section start text never appeared", diagnostic=category)
         page.wait_for_timeout(1000)
 
 
@@ -254,27 +267,34 @@ def fetch_page_section(url, start, end, item="", empty=""):
     FETCH_ATTEMPT_FAILURES.clear()
     with sync_playwright() as p:
         # Google Chrome is preinstalled on GitHub's Ubuntu runners, so this
-        # skips a ~150 MB browser download on every run. Playwright turns
-        # Chrome's own sandbox off by default; it works on the runners, so
-        # it stays on.
-        browser = p.chromium.launch(channel="chrome", chromium_sandbox=True)
-        try:
-            for attempt in range(1, FETCH_ATTEMPTS + 1):
+        # skips a browser download. Keep its sandbox enabled. Each attempt
+        # starts a NEW browser process: a crashed Chrome cannot be recovered
+        # by opening another tab in that same process.
+        for attempt in range(1, FETCH_ATTEMPTS + 1):
+            browser = None
+            page = None
+            try:
+                browser = p.chromium.launch(channel="chrome", chromium_sandbox=True)
                 page = browser.new_page()
-                try:
-                    return load_page(page, url, start, end, item, empty)
-                except Exception as exc:
-                    # A slow or half-loaded page, or a name that briefly won't
-                    # resolve, is usually a passing hiccup, so try again
-                    # before failing the check.
-                    FETCH_ATTEMPT_FAILURES.append(failure_category(exc))
-                    if attempt == FETCH_ATTEMPTS:
-                        raise
-                    time.sleep(RETRY_PAUSES[attempt - 1])
-                finally:
-                    page.close()
-        finally:
-            browser.close()
+                return load_page(page, url, start, end, item, empty)
+            except Exception as exc:
+                FETCH_ATTEMPT_FAILURES.append(failure_category(exc))
+                if attempt == FETCH_ATTEMPTS:
+                    raise
+            finally:
+                # A crash can also make close() fail. Never let a secondary
+                # cleanup error mask the original load failure.
+                if page is not None:
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
+                if browser is not None:
+                    try:
+                        browser.close()
+                    except Exception:
+                        pass
+            time.sleep(RETRY_PAUSES[attempt - 1])
 
 
 def extract_section(text, start, end, empty=""):
@@ -809,6 +829,9 @@ def failure_category(exc):
     """Why something failed, as a fixed label that carries no data: the kind
     of browser or network error, never its message, which can name the page.
     The workflow's heartbeat step reports it privately."""
+    if isinstance(exc, PageError) and exc.diagnostic in (
+            "section_missing_empty_body", "section_missing_nonempty_body"):
+        return f"page_error:{exc.diagnostic}"
     if isinstance(exc, (ConfigError, PageError, AlertError)):
         # Fixed messages that the public log prints anyway.
         return f"{type(exc).__name__.replace('Error', '').lower()}_error:{slug(str(exc))}"
