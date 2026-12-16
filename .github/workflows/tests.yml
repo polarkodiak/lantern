@@ -27,13 +27,22 @@ jobs:
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
-      # A lockfile that doesn't match the workflows makes GitHub refuse to
-      # start them, and that refusal doesn't show in a pull request's checks.
-      # It always runs, so deleting the lockfile fails it too instead of
-      # quietly falling back to movable version tags.
+      # Verify using the reviewed v0.5.1 executable, not a mutable release
+      # tag fetched and run without checking its bytes. The SHA-256 below is
+      # the digest published for the linux-amd64 release asset.
+      # This also catches stale or missing entries when a workflow changes.
       - name: Actions lockfile matches the workflows
-        run: |
-          gh extension install github/gh-actions-lock --pin v0.5.1
-          gh actions-lock --verify
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tool="$RUNNER_TEMP/gh-actions-lock"
+          curl --fail --show-error --silent --location --retry 2 --max-time 60 \
+            --proto '=https' --tlsv1.2 \
+            --output "$tool" \
+            https://github.com/github/gh-actions-lock/releases/download/v0.5.1/linux-amd64
+          printf '%s  %s\n' \
+            '94009f287cfcc046ff371824824c203a8a44c981ca2dac344052744897c29c3a' \
+            "$tool" | sha256sum --check
+          chmod 700 "$tool"
+          "$tool" --verify

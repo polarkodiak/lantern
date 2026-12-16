@@ -22,15 +22,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install gh-actions-lock (fixed version)
-        run: gh extension install github/gh-actions-lock --pin v0.5.1
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Download and verify the pinned lockfile tool
+        run: |
+          set -euo pipefail
+          tool="$RUNNER_TEMP/gh-actions-lock"
+          curl --fail --show-error --silent --location --retry 2 --max-time 60 \
+            --proto '=https' --tlsv1.2 \
+            --output "$tool" \
+            https://github.com/github/gh-actions-lock/releases/download/v0.5.1/linux-amd64
+          printf '%s  %s\n' \
+            '94009f287cfcc046ff371824824c203a8a44c981ca2dac344052744897c29c3a' \
+            "$tool" | sha256sum --check
+          chmod 700 "$tool"
 
       - name: Lock every workflow
         run: |
-          gh actions-lock
-          gh actions-lock --verify
+          "$RUNNER_TEMP/gh-actions-lock"
+          "$RUNNER_TEMP/gh-actions-lock" --verify
           git status --short
           git diff --stat
         env:
