@@ -10,7 +10,7 @@ error from the same site), "failed" (no answer from the same site) or
 
 import os
 
-_loads = {"count": 0, "reads": 0}
+_loads = {"count": 0, "reads": 0, "launches": 0}
 cdp_sessions = []
 
 
@@ -57,8 +57,9 @@ class _Page:
     url = ""
     context = _Context()
 
-    def __init__(self):
+    def __init__(self, launch_number=0):
         self.handlers = {}
+        self.launch_number = launch_number
 
     def on(self, event, handler):
         self.handlers.setdefault(event, []).append(handler)
@@ -91,6 +92,8 @@ class _Page:
             raise TimeoutError("never idle")
 
     def inner_text(self, selector):
+        if os.environ.get("FAKE_BROWSER_CLOSE_FIRST") and self.launch_number == 1:
+            raise RuntimeError("Target page, context or browser has been closed")
         text = os.environ["FAKE_PAGE_TEXT"]
         if os.environ.get("FAKE_CHANGING"):
             _loads["reads"] += 1
@@ -102,8 +105,11 @@ class _Page:
 
 
 class _Browser:
+    def __init__(self, launch_number):
+        self.launch_number = launch_number
+
     def new_page(self):
-        return _Page()
+        return _Page(self.launch_number)
 
     def close(self):
         pass
@@ -113,9 +119,10 @@ class _Chromium:
     def launch(self, **kwargs):
         assert kwargs.get("channel") == "chrome"
         assert kwargs.get("chromium_sandbox") is True, "Chrome's sandbox must be on"
+        _loads["launches"] += 1
         if os.environ.get("FAKE_LAUNCH_FAIL"):
             raise RuntimeError("Executable doesn't exist at /opt/chrome/chrome")
-        return _Browser()
+        return _Browser(_loads["launches"])
 
 
 class _Playwright:
@@ -131,4 +138,5 @@ class _Playwright:
 def sync_playwright():
     _loads["count"] = 0
     _loads["reads"] = 0
+    _loads["launches"] = 0
     return _Playwright()
