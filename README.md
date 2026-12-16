@@ -277,22 +277,40 @@ pip-compile --generate-hashes --no-strip-extras --output-file=requirements.txt r
 
 ## Updating actions
 
-Each action is pinned to a full commit SHA. A pin alone doesn't prove who
-wrote the commit: GitHub lets a fork's commits be reached through the
-original repository, so a pinned SHA can point at code the action's owner
-never published. The lockfile, `.github/workflows/actions.lock`, closes that
-gap. It records the commit of every action and of the actions they use, and
-GitHub refuses a commit that isn't on a branch or tag of the action's own
-repository.
+Workflow files use release tags (for example, `actions/checkout@v7.0.1`),
+but **the executable action versions are pinned to full commit SHAs by**
+`.github/workflows/actions.lock`. GitHub uses the lockfile to resolve and
+validate each action, including transitive actions. A commit SHA by itself
+could refer to an unpublished commit reached through a fork; the lockfile
+also restricts resolution to commits published in the action's own
+repository. The repository's **require full-length SHA pinning** policy
+is compatible with this lockfile-backed setup.
 
 To create or refresh it, run **Actions → Make actions lockfile → Run
 workflow**, download the `actions-lock` artifact, and commit its
 `actions.lock` together with any workflow files it changed, through a pull
 request. The tool may also rewrite each `uses:` line to its release tag;
 the lockfile then holds the commit. The **Tests** workflow checks the
-lockfile against the workflows on every change. A lockfile that doesn't match
-makes GitHub refuse to start the workflow, and the refusal doesn't show in a
-pull request's checks, so let that check pass before merging.
+lockfile against the workflows on every change. It downloads a reviewed
+`gh-actions-lock` release binary and verifies its exact SHA-256 checksum
+**before executing it**, instead of installing the tool through a movable
+tag without checking its contents. Update the version, platform and digest
+together when deliberately upgrading the verifier. A lockfile that doesn't
+match makes GitHub refuse to start the workflow, and the refusal doesn't
+show in a pull request's checks, so let that check pass before merging.
+
+## Dependency updates
+
+Dependabot is configured to **offer** grouped routine updates to GitHub
+Actions and Python dependencies once a month, with a seven-day cooldown for
+ordinary releases. Security advisories can generate security-update pull
+requests sooner. **No dependency update, including a small security patch,
+merges automatically.** Review the changed packages, hashes, lockfile and
+test results before manually merging. Python packages such as Playwright
+execute in the fetch job with the watched URL and section headings, so even
+a passing offline test cannot establish that an updated package is safe.
+After merging, verify a real **Page watch** run too; the Tests workflow uses
+a fake Playwright and does not exercise the live page.
 
 ## Public repository
 
@@ -317,8 +335,10 @@ whether anything matched. If the repository is public:
 
 - **Advanced Security:** Dependabot alerts, malware alerts and security
   updates on; secret scanning and push protection on; CodeQL default setup
-  (Extended queries, remote and local sources). Leave Dependabot version
-  updates and private vulnerability reporting off.
+  (Extended queries, remote and local sources). **Dependabot version updates
+  are enabled** by `.github/dependabot.yml` for monthly reviewable PRs.
+  Keep automatic dependency merges off and private vulnerability reporting
+  off unless you want an additional private reporting channel.
 - **Actions → General:** allow only actions created by GitHub, require actions
   to be pinned to a full-length commit SHA, and keep workflow permissions
   read-only without permission to create pull requests.
