@@ -1101,6 +1101,7 @@ class HeartbeatTests(unittest.TestCase):
                         "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
                         "-keyout", key, "-out", cert], check=True, capture_output=True)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(cert, key)
         server = http.server.HTTPServer(("127.0.0.1", 0), _PingServer)
         server.socket = context.wrap_socket(server.socket, server_side=True)
@@ -1108,7 +1109,7 @@ class HeartbeatTests(unittest.TestCase):
         shim = tempfile.mkdtemp()
         with open(os.path.join(shim, "sleep"), "w") as f:
             f.write("#!/bin/sh\nexit 0\n")
-        os.chmod(os.path.join(shim, "sleep"), 0o755)
+        os.chmod(os.path.join(shim, "sleep"), 0o700)
         script = step_script(workflow_jobs("check.yml")["check"], "Report heartbeat")
         url = f"https://127.0.0.1:{server.server_port}/abc?x=1"
         base = {"PATH": shim + os.pathsep + os.environ["PATH"], "CURL_CA_BUNDLE": cert, "NO_PROXY": "*", "no_proxy": "*",
