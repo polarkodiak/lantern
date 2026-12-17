@@ -54,7 +54,8 @@ jobs:
       # the monitor's fetch job installs and launches them. Offline tests ran
       # first, so they keep using the fake Playwright.
       - name: Install the monitor's pinned packages
-        run: python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r requirements.txt
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r requirements.txt
 
       # certutil adds the smoke test's throwaway certificate to Chrome's trust
       # store on this runner: Chrome is launched as in production, with no
