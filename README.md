@@ -265,6 +265,18 @@ no browser, network access or secrets are needed.
 The **Tests** workflow runs them on every change to `main` and on pull
 requests.
 
+The workflow then runs `tests/browser_smoke.py`, which needs the packages in
+`requirements.txt` and Google Chrome. It serves a fictional page over HTTPS
+from the runner itself and runs the monitor's real fetch code against it,
+with Chrome launched as in production: sandbox on, JavaScript rendered, the
+section cut at the next heading, a failed attempt retried in a new browser,
+and navigation to another site refused before that site sees any request.
+So a green check on a Playwright update means the pinned Playwright still
+drives the runners' Chrome. It never visits the watched page, needs no
+secrets, and says nothing about whether that page is reachable. To run it
+yourself, use a non-root account with `certutil` installed: it adds its
+throwaway certificate to your Chrome trust store and removes it afterwards.
+
 ## Updating Playwright
 
 `requirements.txt` pins every package to exact SHA-256 checksums. To update,
