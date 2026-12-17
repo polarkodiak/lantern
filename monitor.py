@@ -175,7 +175,29 @@ def check_section_contents(section, start, item, empty):
         raise PageError("watched section shows neither a listing nor the empty message")
 
 
-def wait_for_section(page, marker):
+# Phrases that bot checks, block pages and consent walls commonly show, as
+# normalize() leaves them. Only whether one appears is ever reported.
+CHECK_PAGE_PHRASES = (
+    "verify you are human", "verifying you are human", "are you a robot",
+    "not a robot", "captcha", "access denied", "checking your browser",
+    "unusual traffic", "request blocked", "attention required",
+    "enable javascript and cookies",
+)
+
+
+def missing_section_diagnostic(visible, end):
+    """Why the section's heading wasn't found, as fixed words that carry no
+    page text: was the page empty; if not, was the next section's heading
+    there (so the page rendered, but without this heading), and did it look
+    like a check or block page."""
+    if not visible:
+        return "section_missing_empty_body"
+    next_heading = "unset" if not end else "present" if end in visible else "absent"
+    check_phrase = "yes" if any(phrase in visible for phrase in CHECK_PAGE_PHRASES) else "no"
+    return f"section_missing_nonempty_body:next_heading_{next_heading}:check_phrase_{check_phrase}"
+
+
+def wait_for_section(page, marker, end=""):
     # Polled from Python so the heading is matched by exactly the same rules
     # as the keywords. Don't treat a half-rendered page as "no matches": that
     # would overwrite the state and re-send an old alert on the next run.
@@ -185,10 +207,10 @@ def wait_for_section(page, marker):
         if marker in visible:
             return
         if time.monotonic() >= deadline:
-            # Distinguish an empty document from a page that rendered other
-            # content. Neither the text nor the marker is ever logged.
-            category = "section_missing_empty_body" if not visible else "section_missing_nonempty_body"
-            raise PageError("section start text never appeared", diagnostic=category)
+            # Neither the text nor the headings are ever logged: only the
+            # fixed words of missing_section_diagnostic().
+            raise PageError("section start text never appeared",
+                            diagnostic=missing_section_diagnostic(visible, end))
         page.wait_for_timeout(1000)
 
 
@@ -241,7 +263,7 @@ def load_page(page, url, start, end, item="", empty=""):
     response = page.goto(url, wait_until="domcontentloaded", timeout=60_000)
     if response is None or not response.ok:
         raise PageError("page did not load successfully")
-    wait_for_section(page, start)
+    wait_for_section(page, start, end)
     try:
         # A chance for the page's scripts to finish. Some pages never stop
         # loading (embedded videos, surveys, analytics), so this doesn't
@@ -831,8 +853,9 @@ def failure_category(exc):
     """Why something failed, as a fixed label that carries no data: the kind
     of browser or network error, never its message, which can name the page.
     The workflow's heartbeat step reports it privately."""
-    if isinstance(exc, PageError) and exc.diagnostic in (
-            "section_missing_empty_body", "section_missing_nonempty_body"):
+    if isinstance(exc, PageError) and isinstance(exc.diagnostic, str) and re.fullmatch(
+            r"section_missing_empty_body|section_missing_nonempty_body"
+            r":next_heading_(present|absent|unset):check_phrase_(yes|no)", exc.diagnostic):
         return f"page_error:{exc.diagnostic}"
     if isinstance(exc, (ConfigError, PageError, AlertError)):
         # Fixed messages that the public log prints anyway.

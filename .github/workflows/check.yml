@@ -161,11 +161,11 @@ jobs:
           # text, an address or an error message.
           body=.heartbeat-body
           : > "$body"
-          add() { printf '%s' "$1" | head -c 200 | tr -c 'A-Za-z0-9_:;.' '_' >> "$body"; printf '\n' >> "$body"; }
+          add() { printf '%s' "$1" | head -c 600 | tr -c 'A-Za-z0-9_:;.' '_' >> "$body"; printf '\n' >> "$body"; }
           [ "$FETCH_RESULT" = success ] || add "fetch:${FETCH_REASON:-$FETCH_RESULT}"
           [ "$STATE_RESULT" = success ] || add "state:${STATE_REASON:-$STATE_RESULT}"
           if [ "$CHECK" = failure ]; then
-            reason=$(head -c 300 .failure-reason 2> /dev/null | tr '\n' ';')
+            reason=$(head -c 600 .failure-reason 2> /dev/null | tr '\n' ';')
             reason=${reason%;}
             add "check:${reason:-failed}"
           fi

@@ -82,7 +82,7 @@ jobs:
           LOAD: ${{ steps.load.outcome }}
         run: |
           if [ -f .failure-reason ]; then
-            reason=$(head -c 300 .failure-reason | tr '\n' ';' | tr -c 'A-Za-z0-9_:;.' '_')
+            reason=$(head -c 600 .failure-reason | tr '\n' ';' | tr -c 'A-Za-z0-9_:;.' '_')
           elif [ "$INSTALL" = failure ]; then reason=install_failed
           elif [ "$LOAD" = failure ]; then reason=load_failed
           else reason=job_failed
@@ -132,7 +132,7 @@ jobs:
           RESTORE: ${{ steps.restore.outcome }}
         run: |
           if [ -f .failure-reason ]; then
-            reason=$(head -c 300 .failure-reason | tr '\n' ';' | tr -c 'A-Za-z0-9_:;.' '_')
+            reason=$(head -c 600 .failure-reason | tr '\n' ';' | tr -c 'A-Za-z0-9_:;.' '_')
           elif [ "$RESTORE" = failure ]; then reason=restore_failed
           else reason=job_failed
           fi
