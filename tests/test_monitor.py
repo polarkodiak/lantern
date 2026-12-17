@@ -744,15 +744,42 @@ class PageTests(unittest.TestCase):
         self.assertEqual(fake_playwright._loads["launches"], 3)
 
     def test_missing_heading_is_categorized_without_page_content(self):
-        m = Monitor()
-        for body, expected in [("", "page_error:section_missing_empty_body"),
-                               ("Unexpected content including private-text-123",
-                                "page_error:section_missing_nonempty_body")]:
+        nonempty = "page_error:section_missing_nonempty_body:"
+        cases = [
+            ("", {}, "page_error:section_missing_empty_body"),
+            # Something else entirely: neither heading, no check phrase.
+            ("Unexpected content including private-text-123", {},
+             nonempty + "next_heading_absent:check_phrase_no"),
+            # The page rendered (the next section is there), only this heading is gone.
+            ("Menu\nRenamed private-text-123 heading\nPast Notices\nOld one", {},
+             nonempty + "next_heading_present:check_phrase_no"),
+            # A check page, matched across case and line breaks.
+            ("Just a moment...\nVerify you are\nHUMAN by completing private-text-123", {},
+             nonempty + "next_heading_absent:check_phrase_yes"),
+            # No end heading configured, so the hint can't say anything.
+            ("Access denied to private-text-123", {"SECTION_END": ""},
+             nonempty + "next_heading_unset:check_phrase_yes"),
+        ]
+        for body, page_env, expected in cases:
+            m = Monitor(page_env=page_env)
             with self.assertRaises(monitor.PageError) as caught:
                 m.fetch(body)
-            self.assertEqual(str(caught.exception), "section start text never appeared")
-            self.assertEqual(monitor.FETCH_ATTEMPT_FAILURES, [expected] * 3)
-            self.assertNotIn("private-text-123", "".join(monitor.FETCH_ATTEMPT_FAILURES))
+            self.assertEqual(str(caught.exception), "section start text never appeared")  # public text unchanged
+            self.assertEqual(monitor.FETCH_ATTEMPT_FAILURES, [expected] * 3, body)
+            reported = "".join(monitor.FETCH_ATTEMPT_FAILURES).lower()
+            for private in ("private-text-123", "current notices", "past notices", "renamed"):
+                self.assertNotIn(private, reported)
+
+    def test_only_known_missing_section_diagnostics_are_reported_as_given(self):
+        for diagnostic in ("section_missing_nonempty_body:next_heading_present:check_phrase_no",
+                           "section_missing_empty_body"):
+            exc = monitor.PageError("section start text never appeared", diagnostic=diagnostic)
+            self.assertEqual(monitor.failure_category(exc), "page_error:" + diagnostic)
+        # Anything else falls back to the public message, never the diagnostic's own words.
+        for diagnostic in ("section_missing_nonempty_body:next_heading_present:private_words",
+                           "private words", None, 7):
+            exc = monitor.PageError("section start text never appeared", diagnostic=diagnostic)
+            self.assertEqual(monitor.failure_category(exc), "page_error:section_start_text_never_appeared")
 
     def test_section_must_stop_changing(self):
         with self.assertRaises(monitor.PageError) as ctx:
@@ -1105,6 +1132,10 @@ class HeartbeatTests(unittest.TestCase):
             code, pings, _ = run({"OUTCOME": "failure", "FETCH_RESULT": "failure",
                                   "FETCH_REASON": "attempt_1:net_error:ERR_CONNECTION_RESET;attempt_2:timeout"})
             self.assertEqual((code, pings), (0, [("/abc/fail?x=1", "run:951\nfetch:attempt_1:net_error:ERR_CONNECTION_RESET;attempt_2:timeout\n")]))
+            three = ";".join(f"attempt_{i}:page_error:section_missing_nonempty_body:"
+                             "next_heading_absent:check_phrase_yes" for i in (1, 2, 3))
+            code, pings, _ = run({"OUTCOME": "failure", "FETCH_RESULT": "failure", "FETCH_REASON": three})
+            self.assertEqual(pings, [("/abc/fail?x=1", f"run:951\nfetch:{three}\n")])  # nothing cut off
             code, pings, _ = run({"OUTCOME": "failure", "FETCH_RESULT": "cancelled", "STATE_RESULT": "cancelled"})
             self.assertEqual(pings, [("/abc/fail?x=1", "run:951\nfetch:cancelled\nstate:cancelled\n")])
             code, pings, _ = run({"OUTCOME": "failure", "CHECK": "failure"}, [(".failure-reason", "config_error:keywords_is_not_set\n")])
