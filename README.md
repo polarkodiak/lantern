@@ -293,6 +293,13 @@ Set this up separately from the page-watch heartbeat:
    check also verifies GitHub's `security-events: read` permission; the
    pull-request tests use a fictional API and cannot prove live API access.
 
+To prove the check would see a real alert, run it once with **Verify
+detection instead** ticked. It sends the same query for high or critical
+alerts on `main` that have since been **fixed**, and passes only if GitHub
+returns at least one. It sends no heartbeat ping, so the daily check's status
+is untouched, and it prints nothing about the alerts. A repository that has
+never had such an alert can't be verified this way.
+
 The workflow has read-only repository and code-scanning permissions, runs
 without Playwright or watched-page secrets, and does not automatically fix
 security findings or merge dependency updates. A green CodeQL PR check

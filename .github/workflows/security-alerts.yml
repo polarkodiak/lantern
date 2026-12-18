@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: '23 9 * * *'
   workflow_dispatch:
+    inputs:
+      verify_with_fixed_alerts:
+        description: "Verify detection instead: look for FIXED high/critical alerts on main, with no heartbeat ping"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,4 +33,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SECURITY_HEARTBEAT_URL: ${{ secrets.SECURITY_HEARTBEAT_URL }}
+          # Empty on scheduled runs, so they always do the normal daily check.
+          VERIFY_WITH_FIXED_ALERTS: ${{ inputs.verify_with_fixed_alerts }}
         run: python3 scripts/security_alerts.py

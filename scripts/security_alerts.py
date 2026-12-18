@@ -54,15 +54,17 @@ def request_bytes(url, token=None, post=False):
         conn.close()
 
 
-def has_urgent_alerts(repo, token, api_root=API_ROOT, transport=request_bytes):
+def has_urgent_alerts(repo, token, api_root=API_ROOT, transport=request_bytes, state="open"):
     if repo != "polarkodiak/lantern" or not token:
         raise CheckError("missing GitHub API configuration")
+    if state not in ("open", "fixed"):
+        raise CheckError("unsupported alert state")
     # Only existence matters. Asking for one result per severity avoids
     # pagination and makes the API filter authoritative for high/critical.
     # Always query both severities; public timing does not distinguish them.
     found = False
     for severity in SEVERITIES:
-        query = urllib.parse.urlencode({"state": "open", "ref": BRANCH_REF,
+        query = urllib.parse.urlencode({"state": state, "ref": BRANCH_REF,
                                         "severity": severity, "per_page": "1"})
         url = f"{api_root}/repos/{repo}/code-scanning/alerts?{query}"
         alerts = json.loads(transport(url, token=token))
@@ -70,7 +72,7 @@ def has_urgent_alerts(repo, token, api_root=API_ROOT, transport=request_bytes):
             raise CheckError("invalid GitHub API response")
         if alerts:
             alert = alerts[0]
-            if not isinstance(alert, dict) or alert.get("state") != "open":
+            if not isinstance(alert, dict) or alert.get("state") != state:
                 raise CheckError("invalid code scanning alert")
             instance = alert.get("most_recent_instance")
             if instance is not None and (not isinstance(instance, dict) or
@@ -78,6 +80,16 @@ def has_urgent_alerts(repo, token, api_root=API_ROOT, transport=request_bytes):
                 raise CheckError("unexpected alert branch")
             found = True
     return found
+
+
+def verify_detection(repo, token, api_root=API_ROOT, transport=request_bytes):
+    """One-off proof that the daily query would see a real alert: the same
+    query, for alerts on main that have since been fixed. True only if
+    GitHub returns at least one; an API error counts as not verified."""
+    try:
+        return has_urgent_alerts(repo, token, api_root, transport, state="fixed")
+    except Exception:
+        return False
 
 
 def validate_heartbeat_url(url):
@@ -120,7 +132,18 @@ def run_check(repo, token, heartbeat_url, api_root=API_ROOT, transport=request_b
     return not api_error
 
 
-def main():
+def main(api_root=API_ROOT, transport=request_bytes):
+    if os.environ.get("VERIFY_WITH_FIXED_ALERTS") == "true":
+        # Manual verification only: no heartbeat ping, so the daily check's
+        # status is untouched, and nothing about the alerts is printed.
+        if verify_detection(os.environ.get("GITHUB_REPOSITORY", ""),
+                            os.environ.get("GH_TOKEN", ""), api_root, transport):
+            print("Verification passed: the alert query finds fixed high or critical alerts on main.")
+            return 0
+        print("::error::Verification failed: no fixed high or critical alert was found, or the API "
+              "couldn't be read. Detection of real alerts is not proven.", file=sys.stderr)
+        return 1
+
     try:
         heartbeat = validate_heartbeat_url(os.environ.get("SECURITY_HEARTBEAT_URL", "").strip())
     except (CheckError, ValueError):
@@ -128,7 +151,7 @@ def main():
         return 1
 
     ok = run_check(os.environ.get("GITHUB_REPOSITORY", ""),
-                   os.environ.get("GH_TOKEN", ""), heartbeat)
+                   os.environ.get("GH_TOKEN", ""), heartbeat, api_root, transport)
     if not ok:
         print("::error::Security alert check or private heartbeat failed.", file=sys.stderr)
         return 1
