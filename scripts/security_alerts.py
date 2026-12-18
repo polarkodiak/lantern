@@ -1,16 +1,15 @@
 """Report open high/critical CodeQL alerts on main to a separate Healthchecks check.
 
-Only the code-scanning API and the configured heartbeat receive requests.
+Only GitHub's code-scanning API and the standard hc-ping.com ping host receive requests.
 Public logs contain no alert details, heartbeat URL, or API exception text.
 No Playwright, page secrets or monitoring credentials are used.
 """
 
+import http.client
 import json
 import os
-import re
 import sys
 import urllib.parse
-import urllib.request
 
 API_ROOT = "https://api.github.com"
 BRANCH_REF = "refs/heads/main"
@@ -23,32 +22,40 @@ class CheckError(Exception):
     """A status that must not be interpreted as 'no security alerts'."""
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def request_bytes(url, token=None, post=False):
+    # The connection's host is a constant, never derived from page text,
+    # API results or a repository setting. HTTP redirects are not followed.
+    host = "hc-ping.com" if post else "api.github.com"
+    parts = urllib.parse.urlsplit(url)
+    if (parts.scheme != "https" or parts.hostname != host or
+            parts.username or parts.password or parts.fragment or
+            parts.port not in (None, 443)):
+        raise CheckError("unapproved outbound endpoint")
+    path = parts.path + (("?" + parts.query) if parts.query else "")
     headers = {"User-Agent": "lantern-codeql-heartbeat",
                "Accept": "application/vnd.github+json",
                "X-GitHub-Api-Version": "2022-11-28"}
     if token:
+        if post:
+            raise CheckError("never forward API token to heartbeat")
         headers["Authorization"] = "Bearer " + token
-    req = urllib.request.Request(url, headers=headers,
-                                 data=b"" if post else None,
-                                 method="POST" if post else "GET")
-    # Never redirect a token to another host or a private heartbeat URL elsewhere.
-    with urllib.request.build_opener(_NoRedirect()).open(req, timeout=REQUEST_TIMEOUT) as response:
+    conn = http.client.HTTPSConnection(host, timeout=REQUEST_TIMEOUT)
+    try:
+        conn.request("POST" if post else "GET", path,
+                     body=b"" if post else None, headers=headers)
+        response = conn.getresponse()
         if response.status != 200:
             raise CheckError("unexpected HTTP response")
         payload = response.read(MAX_RESPONSE_BYTES + 1)
-    if len(payload) > MAX_RESPONSE_BYTES:
-        raise CheckError("response too large")
-    return payload
+        if len(payload) > MAX_RESPONSE_BYTES:
+            raise CheckError("response too large")
+        return payload
+    finally:
+        conn.close()
 
 
 def has_urgent_alerts(repo, token, api_root=API_ROOT, transport=request_bytes):
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo or "") or not token:
+    if repo != "polarkodiak/lantern" or not token:
         raise CheckError("missing GitHub API configuration")
     # Only existence matters. Asking for one result per severity avoids
     # pagination and makes the API filter authoritative for high/critical.
@@ -81,7 +88,7 @@ def validate_heartbeat_url(url):
         valid_port = parts.port is None or parts.port > 0
     except ValueError:
         valid_port = False
-    if (parts.scheme != "https" or not parts.hostname or not valid_port or
+    if (parts.scheme != "https" or parts.hostname != "hc-ping.com" or not valid_port or
             parts.username or parts.password or parts.fragment or
             not parts.path.rstrip("/") or
             parts.path.rstrip("/").endswith(("/fail", "/log", "/start"))):
