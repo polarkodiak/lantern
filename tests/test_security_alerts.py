@@ -29,12 +29,13 @@ class FakeServices(http.server.BaseHTTPRequestHandler):
         if parsed.path != "/repos/polarkodiak/lantern/code-scanning/alerts":
             self.reply(404, b"")
             return
-        if query.get("ref") != ["refs/heads/main"] or query.get("state") != ["open"] or \
+        if query.get("ref") != ["refs/heads/main"] or query.get("state") not in (["open"], ["fixed"]) or \
                 query.get("per_page") != ["1"]:
             self.reply(400, b"")
             return
         severity = query.get("severity", [""])[0]
-        status, payload = self.server.responses.get(severity, (400, b""))
+        table = self.server.responses if query["state"] == ["open"] else self.server.fixed_responses
+        status, payload = table.get(severity, (400, b""))
         if not isinstance(payload, bytes):
             payload = json.dumps(payload).encode()
         self.reply(status, payload)
@@ -64,6 +65,7 @@ class SecurityAlertsTests(unittest.TestCase):
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeServices)
         self.server.requests = []
         self.server.responses = {"high": (200, []), "critical": (200, [])}
+        self.server.fixed_responses = {"high": (200, []), "critical": (200, [])}
         self.server.ping_status = 200
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -178,6 +180,56 @@ class SecurityAlertsTests(unittest.TestCase):
         self.assertEqual(security_alerts.validate_heartbeat_url(valid), valid)
         self.assertEqual(security_alerts.heartbeat_target(valid, True),
                          "https://hc-ping.com/uuid/fail?key=example")
+
+    def verify(self, token="synthetic-token"):
+        return security_alerts.verify_detection("polarkodiak/lantern", token,
+                                                api_root=self.base, transport=self.fake_transport)
+
+    def test_verification_finds_a_fixed_alert_without_pinging(self):
+        self.server.fixed_responses["high"] = (200, [dict(ALERT, state="fixed")])
+        self.assertTrue(self.verify())
+        self.assertEqual(self.pings(), [])  # the daily check's status is untouched
+        states = {r[2]["state"][0] for r in self.server.requests if r[0] == "GET"}
+        self.assertEqual(states, {"fixed"})  # never the open-alert query
+
+    def test_verification_fails_when_nothing_is_found_or_the_api_fails(self):
+        self.server.responses["high"] = (200, [ALERT])  # an open alert doesn't count
+        self.assertFalse(self.verify())
+        self.server.fixed_responses["critical"] = (403, {"message": "synthetic access denied"})
+        self.server.fixed_responses["high"] = (200, [dict(ALERT, state="fixed")])
+        self.assertFalse(self.verify())  # an API error is never a pass
+        self.server.fixed_responses = {"high": (200, [ALERT]), "critical": (200, [])}
+        self.assertFalse(self.verify())  # an alert in the wrong state is invalid
+        self.assertFalse(self.verify(token=""))
+        self.assertEqual(self.pings(), [])
+
+    def test_verification_entry_point_needs_no_heartbeat_and_prints_no_details(self):
+        from unittest import mock
+        from contextlib import redirect_stderr, redirect_stdout
+        import io
+        self.server.fixed_responses["critical"] = (200, [dict(ALERT, state="fixed", rule={"id": "secret-rule"})])
+        env = {"VERIFY_WITH_FIXED_ALERTS": "true", "SECURITY_HEARTBEAT_URL": "",
+               "GITHUB_REPOSITORY": "polarkodiak/lantern", "GH_TOKEN": "synthetic-token"}
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(security_alerts.main(api_root=self.base, transport=self.fake_transport), 0)
+        self.assertIn("Verification passed", out.getvalue())
+        self.assertNotIn("secret-rule", out.getvalue() + err.getvalue())
+        self.assertEqual(self.pings(), [])
+        self.server.fixed_responses["critical"] = (200, [])
+        with mock.patch.dict(os.environ, env), redirect_stdout(io.StringIO()), redirect_stderr(err):
+            self.assertEqual(security_alerts.main(api_root=self.base, transport=self.fake_transport), 1)
+        self.assertIn("not proven", err.getvalue())
+
+    def test_scheduled_runs_ignore_an_unset_verification_input(self):
+        from unittest import mock
+        from contextlib import redirect_stdout
+        import io
+        env = {"VERIFY_WITH_FIXED_ALERTS": "", "SECURITY_HEARTBEAT_URL": "https://hc-ping.com/uuid",
+               "GITHUB_REPOSITORY": "polarkodiak/lantern", "GH_TOKEN": "synthetic-token"}
+        with mock.patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
+            self.assertEqual(security_alerts.main(api_root=self.base, transport=self.fake_transport), 0)
+        self.assertEqual([p[1] for p in self.pings()], ["/uuid"])  # the normal daily ping
 
     def test_missing_secret_fails_entry_point(self):
         from unittest import mock
