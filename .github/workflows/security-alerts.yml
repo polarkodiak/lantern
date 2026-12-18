@@ -1,0 +1,31 @@
+name: CodeQL security alerts
+
+# A separate heartbeat, independent from the page watch. Scheduled jobs can
+# run late: Healthchecks detects a missed day using its period + grace time.
+on:
+  schedule:
+    - cron: '23 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: read
+
+jobs:
+  security-alerts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # No watched-page secrets, check-job keys, or notification tokens.
+      # The ping URL identifies a separate security check in Healthchecks.
+      # A missing secret fails the job visibly. GitHub API errors generate
+      # a /fail ping and fail the job; alerts generate a private /fail ping.
+      - name: Check open high and critical CodeQL alerts on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SECURITY_HEARTBEAT_URL: ${{ secrets.SECURITY_HEARTBEAT_URL }}
+        run: python3 scripts/security_alerts.py
