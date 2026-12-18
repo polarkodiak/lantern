@@ -256,6 +256,41 @@ for this kind of key. Rotate before it expires: the run shows a warning from
 If the secret and the certificate don't match, the check job fails with a
 message saying so.
 
+## CodeQL security alert notifications
+
+The separate **CodeQL security alerts** workflow checks GitHub's code-scanning
+API every day (scheduled for 09:23 UTC, but GitHub may start it late) and can
+also run manually. It looks for **open high- or critical-severity alerts on
+`main`**. It sends only an empty success ping or `/fail` ping to its
+own Healthchecks.io check. The heartbeat service receives no alert text,
+file paths, counts or repository details. A GitHub API error, unavailable
+permissions, invalid response, or failed heartbeat delivery is **not** treated
+as a clean security scan: an API error triggers `/fail` and fails the public
+workflow. A detected alert triggers `/fail`, without publishing alert details
+in Actions logs.
+
+Set this up separately from the page-watch heartbeat:
+
+1. Create a new **Security alerts** check in Healthchecks.io with a period
+   of **1 day**, about **12 hours grace**, and your push/email integrations.
+   Enable reminders if you want repeated notifications while the check stays
+   down. A missed daily run may not alert until the period and grace expire.
+2. Add its **standard `https://hc-ping.com/…` success ping URL** as
+   repository Actions secret `SECURITY_HEARTBEAT_URL` (do not use the page
+   monitor's `HEARTBEAT_URL`). For this dedicated check, only GitHub's
+   `api.github.com` and Healthchecks' `hc-ping.com` hosts are permitted.
+   The workflow fails visibly if this secret is missing or invalid, but cannot
+   notify Healthchecks without a usable URL.
+3. After merging, use **Actions → CodeQL security alerts → Run workflow**,
+   and confirm a successful run and the expected Healthchecks ping. That live
+   check also verifies GitHub's `security-events: read` permission; the
+   pull-request tests use a fictional API and cannot prove live API access.
+
+The workflow has read-only repository and code-scanning permissions, runs
+without Playwright or watched-page secrets, and does not automatically fix
+security findings or merge dependency updates. A green CodeQL PR check
+does not necessarily mean existing open alerts on `main` have been resolved.
+
 ## Tests
 
 `python -m unittest discover -s tests` runs the offline tests. They use
@@ -321,8 +356,9 @@ merges automatically.** Review the changed packages, hashes, lockfile and
 test results before manually merging. Python packages such as Playwright
 execute in the fetch job with the watched URL and section headings, so even
 a passing offline test cannot establish that an updated package is safe.
-After merging, verify a real **Page watch** run too; the Tests workflow uses
-a fake Playwright and does not exercise the live page.
+After merging, verify a real **Page watch** run too; the Tests workflow
+runs a real Chrome smoke test on a fictional page but does not exercise the
+live watched page.
 
 ## Public repository
 
