@@ -275,8 +275,10 @@ Set this up separately from the page-watch heartbeat:
    of **1 day**, about **12 hours grace**, and your push/email integrations.
    Enable reminders if you want repeated notifications while the check stays
    down. A missed daily run may not alert until the period and grace expire.
-2. Add its **success ping URL** as repository Actions secret
-   `SECURITY_HEARTBEAT_URL` (do not use the page monitor's `HEARTBEAT_URL`).
+2. Add its **standard `https://hc-ping.com/…` success ping URL** as
+   repository Actions secret `SECURITY_HEARTBEAT_URL` (do not use the page
+   monitor's `HEARTBEAT_URL`). For this dedicated check, only GitHub's
+   `api.github.com` and Healthchecks' `hc-ping.com` hosts are permitted.
    The workflow fails visibly if this secret is missing or invalid, but cannot
    notify Healthchecks without a usable URL.
 3. After merging, use **Actions → CodeQL security alerts → Run workflow**,
