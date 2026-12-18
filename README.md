@@ -122,10 +122,17 @@ new run instead.
 
 ### Failure reasons
 
-When a run fails, or an alert or a state save fails privately, the `/fail`
-ping to `HEARTBEAT_URL` carries a short body, which healthchecks.io and
-similar services keep in the check's log: the run number, then one line per
-failure. Each line is a fixed category chosen by the code, never an error
+When a run fails, or an alert or a state save fails privately, the ping to
+`HEARTBEAT_URL` carries a short body, which healthchecks.io and similar
+services keep in the check's log: the run number, then one line per
+failure. A run that failed only because the section's heading never
+appeared, on every attempt, pings `/log` instead of `/fail`: the reason is
+kept, but the check isn't marked down, because the watched site sometimes
+leaves that content out for a few minutes and the next run usually reads it.
+If it stays missing, no run succeeds and the check goes down once its period
+and grace time pass. Give the check a grace time of about 25 minutes, so one
+or two such runs in a row pass quietly but a longer outage still alerts you.
+Every other failure pings `/fail` at once. Each line is a fixed category chosen by the code, never an error
 message, which could name the page, so the body is safe to keep anywhere.
 The public run shows none of it; its log still says only which step failed.
 
@@ -166,7 +173,7 @@ The public run shows none of it; its log still says only which step failed.
    | `NTFY_TOKEN` | ntfy access token, for a protected topic |
    | `NTFY_TAGS` | Comma-separated ntfy tags, which show as icons on the notification, default `warning`. A secret because an icon can hint at what is watched. |
    | `SECTION_ITEM`, `SECTION_EMPTY` | Set both or neither: text that every listing in the section contains, and the text the page shows when there are none. A section showing neither is then refused as incomplete. |
-   | `HEARTBEAT_URL` | `https://` ping URL of an uptime check (e.g. a dead-man's switch). Runs started through the API or by hand ping it on success; scheduled runs send `/log`, which doesn't count as success; any run pings it with `/fail` if a job failed, an alert couldn't be delivered or the state wasn't saved, and that ping's body says why (see [Failure reasons](#failure-reasons)). You're therefore alerted if the outside trigger stops, even while GitHub's own schedule keeps running. If the ping can't be delivered, the run fails. Without it, an undelivered alert or unsaved state fails the run instead. |
+   | `HEARTBEAT_URL` | `https://` ping URL of an uptime check (e.g. a dead-man's switch). Runs started through the API or by hand ping it on success; scheduled runs send `/log`, which doesn't count as success; any run pings it with `/fail` if a job failed, an alert couldn't be delivered or the state wasn't saved, and that ping's body says why (see [Failure reasons](#failure-reasons)), except that a run which failed only because the section never appeared pings `/log`. Set the check's grace time to about 25 minutes. You're therefore alerted if the outside trigger stops, even while GitHub's own schedule keeps running. If the ping can't be delivered, the run fails. Without it, an undelivered alert or unsaved state fails the run instead. |
 
 2. Commit the public certificate as `handover.crt` (see
    [Hand-over key](#hand-over-key)).

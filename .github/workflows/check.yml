@@ -144,6 +144,7 @@ jobs:
           HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
           EVENT: ${{ github.event_name }}
           OUTCOME: ${{ inputs.fetch_result == 'success' && inputs.state_result == 'success' && job.status || 'failure' }}
+          JOB_STATUS: ${{ job.status }}
           RUN_NUMBER: ${{ github.run_number }}
           FETCH_RESULT: ${{ inputs.fetch_result }}
           STATE_RESULT: ${{ inputs.state_result }}
@@ -176,6 +177,21 @@ jobs:
           [ ! -e .state-not-saved ] || add state_not_saved
           if [ "$OUTCOME" != success ] && [ ! -s "$body" ]; then add job_failed; fi
           [ ! -s "$body" ] || sed -i "1i run:$RUN_NUMBER" "$body"
+          # A run that failed only because the watched section never appeared
+          # on any attempt is reported with /log, not /fail: the site often
+          # leaves it out for a few minutes, and the next run usually reads it.
+          # Its reason stays in the heartbeat's log, and if no run succeeds
+          # for the check's period plus grace, the heartbeat goes down anyway.
+          # Any other failure still sends /fail at once.
+          section_missing_only=false
+          if [ "$FETCH_RESULT" = failure ] && [ "$STATE_RESULT" = success ] && [ "$JOB_STATUS" = success ] \
+              && [ "$private_failure" = false ] && [ -n "$FETCH_REASON" ]; then
+            section_missing_only=true
+            IFS=';' read -ra attempts <<< "$FETCH_REASON"
+            for attempt in "${attempts[@]}"; do
+              [[ "$attempt" =~ ^attempt_[0-9]+:page_error:section_missing_[a-z_:]+$ ]] || section_missing_only=false
+            done
+          fi
           error=
           if [ -z "$HEARTBEAT_URL" ]; then
             # With no heartbeat to report it privately, such a failure fails
@@ -187,7 +203,9 @@ jobs:
             error="HEARTBEAT_URL must be an https:// address"
           else
             base="${HEARTBEAT_URL%%\?*}"
-            if [ "$OUTCOME" != success ] || [ "$private_failure" = true ]; then
+            if [ "$section_missing_only" = true ]; then
+              ending=/log
+            elif [ "$OUTCOME" != success ] || [ "$private_failure" = true ]; then
               ending=/fail
             elif [ "$EVENT" != workflow_dispatch ]; then
               ending=/log

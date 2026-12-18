@@ -1113,7 +1113,8 @@ class HeartbeatTests(unittest.TestCase):
         script = step_script(workflow_jobs("check.yml")["check"], "Report heartbeat")
         url = f"https://127.0.0.1:{server.server_port}/abc?x=1"
         base = {"PATH": shim + os.pathsep + os.environ["PATH"], "CURL_CA_BUNDLE": cert, "NO_PROXY": "*", "no_proxy": "*",
-                "HEARTBEAT_URL": url, "EVENT": "workflow_dispatch", "OUTCOME": "success", "RUN_NUMBER": "951",
+                "HEARTBEAT_URL": url, "EVENT": "workflow_dispatch", "OUTCOME": "success", "JOB_STATUS": "success",
+                "RUN_NUMBER": "951",
                 "FETCH_RESULT": "success", "STATE_RESULT": "success", "FETCH_REASON": "", "STATE_REASON": "",
                 "CHECK": "success", "SAVE": "success"}
 
@@ -1136,7 +1137,28 @@ class HeartbeatTests(unittest.TestCase):
             three = ";".join(f"attempt_{i}:page_error:section_missing_nonempty_body:"
                              "next_heading_absent:check_phrase_yes" for i in (1, 2, 3))
             code, pings, _ = run({"OUTCOME": "failure", "FETCH_RESULT": "failure", "FETCH_REASON": three})
-            self.assertEqual(pings, [("/abc/fail?x=1", f"run:951\nfetch:{three}\n")])  # nothing cut off
+            # Only the section missing, on every attempt: logged with its full
+            # reason (nothing cut off), not reported as a failure.
+            self.assertEqual((code, pings), (0, [("/abc/log?x=1", f"run:951\nfetch:{three}\n")]))
+            missing = "attempt_1:page_error:section_missing_empty_body"
+            for label, env in [
+                ("another kind of attempt failure too", {"FETCH_REASON": three.replace(
+                    "attempt_2:page_error:section_missing_nonempty_body:next_heading_absent:check_phrase_yes",
+                    "attempt_2:net_error:ERR_NAME_NOT_RESOLVED")}),
+                ("a different fetch failure", {"FETCH_REASON": "page_error:page_was_redirected_away_from_the_watched_site"}),
+                ("no reason recorded", {"FETCH_REASON": ""}),
+                ("the state job failed as well", {"FETCH_REASON": missing, "STATE_RESULT": "failure"}),
+                ("the check job itself failed", {"FETCH_REASON": missing, "JOB_STATUS": "failure"}),
+                ("fetch was cancelled", {"FETCH_RESULT": "cancelled", "FETCH_REASON": missing}),
+                ("a reason with something after it", {"FETCH_REASON": missing + ";install_failed"}),
+            ]:
+                env = {"OUTCOME": "failure", "FETCH_RESULT": "failure", **env}
+                code, pings, _ = run(env)
+                self.assertEqual(len(pings), 1, label)
+                self.assertEqual(pings[0][0], "/abc/fail?x=1", label)  # still a failure, at once
+            code, pings, _ = run({"OUTCOME": "failure", "FETCH_RESULT": "failure", "FETCH_REASON": missing,
+                                  "EVENT": "schedule"})
+            self.assertEqual(pings[0][0], "/abc/log?x=1")  # the same on GitHub's schedule
             code, pings, _ = run({"OUTCOME": "failure", "FETCH_RESULT": "cancelled", "STATE_RESULT": "cancelled"})
             self.assertEqual(pings, [("/abc/fail?x=1", "run:951\nfetch:cancelled\nstate:cancelled\n")])
             code, pings, _ = run({"OUTCOME": "failure", "CHECK": "failure"}, [(".failure-reason", "config_error:keywords_is_not_set\n")])
