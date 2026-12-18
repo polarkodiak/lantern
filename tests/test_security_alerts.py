@@ -4,6 +4,7 @@ A local HTTP server plays GitHub's API and Healthchecks; no GitHub token,
 real webhook, network access, or monitored-page data is used.
 """
 
+import http.client
 import http.server
 import json
 import os
@@ -73,14 +74,31 @@ class SecurityAlertsTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join(timeout=3)
 
+    def fake_transport(self, url, token=None, post=False):
+        # Re-map the reporter's real request path to an in-process fake
+        # service. Host is always loopback; no remote network or secrets.
+        parsed = urllib.parse.urlsplit(url)
+        path = parsed.path + (("?" + parsed.query) if parsed.query else "")
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+        try:
+            headers = {"Authorization": "Bearer " + token} if token else {}
+            conn.request("POST" if post else "GET", path,
+                         body=b"" if post else None, headers=headers)
+            response = conn.getresponse()
+            if response.status != 200:
+                raise security_alerts.CheckError("synthetic HTTP error")
+            return response.read()
+        finally:
+            conn.close()
+
     def run_check(self, token="synthetic-token"):
-        # The actual reporter and HTTP transport talk to the local fake
-        # services. Production entry point always uses GitHub's HTTPS API and
-        # validates that the real Healthchecks URL is HTTPS.
+        # The real reporter queries synthetic GitHub API responses and pings
+        # an in-process Healthchecks stand-in; production connects only to
+        # api.github.com and hc-ping.com over verified HTTPS.
         return security_alerts.run_check(
             "polarkodiak/lantern", token,
             self.base + "/ping/test-id?project=security",
-            api_root=self.base)
+            api_root=self.base, transport=self.fake_transport)
 
     def pings(self):
         return [r for r in self.server.requests if r[0] == "POST"]
@@ -152,13 +170,14 @@ class SecurityAlertsTests(unittest.TestCase):
                     "https://user:pass@hc.example.invalid/uuid",
                     "https://hc.example.invalid/uuid#frag",
                     "https://hc.example.invalid/uuid/fail",
+                    "https://evil.example.invalid/uuid",
                     "https://hc.example.invalid/"):
             with self.subTest(url=url), self.assertRaises(security_alerts.CheckError):
                 security_alerts.validate_heartbeat_url(url)
-        valid = "https://hc.example.invalid/uuid?key=example"
+        valid = "https://hc-ping.com/uuid?key=example"
         self.assertEqual(security_alerts.validate_heartbeat_url(valid), valid)
         self.assertEqual(security_alerts.heartbeat_target(valid, True),
-                         "https://hc.example.invalid/uuid/fail?key=example")
+                         "https://hc-ping.com/uuid/fail?key=example")
 
     def test_missing_secret_fails_entry_point(self):
         from unittest import mock
